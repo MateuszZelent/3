@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"math/rand"
 
 	"github.com/mumax/3/cuda"
@@ -24,8 +25,9 @@ var (
 
 type geom struct {
 	info
-	buffer *data.Slice
-	shape  Shape
+	buffer   *data.Slice
+	shape    Shape
+	imported *geomVolume
 }
 
 func (g *geom) init() {
@@ -122,7 +124,9 @@ func cleanMagnetization(geomSlice *data.Slice) {
 func InitGeomFromOVF(fname string) {
 	in, err := httpfs.Open(fname)
 	util.FatalErr(err)
-	geomSlice, meta, _ := oommf.Read(in)
+	defer in.Close()
+	geomSlice, meta, err := oommf.Read(in)
+	util.FatalErr(err)
 	arrDim := geomSlice.Size()
 	step := meta.CellSize
 
@@ -134,103 +138,69 @@ func InitGeomFromOVF(fname string) {
 		util.Fatal("ext_InitGeomFromOVF: provided geometry is completely empty!")
 	}
 
-	//set mesh from imported file, should refresh it by itself
+	// Geometry values represent cell volume fractions.
+	for _, v := range geomSlice.Host()[0] {
+		if math.IsNaN(float64(v)) || v < 0 || v > 1 {
+			util.Fatal("ext_InitGeomFromOVF: geometry values must be finite fractions between 0 and 1")
+		}
+	}
+	// Set the mesh before capturing the source's physical coordinates.
 	SetMesh(arrDim[X], arrDim[Y], arrDim[Z],
-		step[X], step[Y], step[Z],
-		0, 0, 0)
+		step[X], step[Y], step[Z], 0, 0, 0)
 
 	SetBusy(true)
 	defer SetBusy(false)
-	//first time initialization if needed
+	origin := geomIndex2Coord(0, 0, 0)
+	for axis := range origin {
+		origin[axis] -= step[axis] / 2
+	}
+	geometry.imported = &geomVolume{
+		size: arrDim, cell: step, origin: origin,
+		values: append([]float32(nil), geomSlice.Host()[0]...),
+	}
+	geometry.shape = nil
 	if geometry.Gpu().IsNil() {
-		geometry.buffer = cuda.NewSlice(1, geomSlice.Size())
+		geometry.buffer = cuda.NewSlice(1, arrDim)
 	}
-
-	//copy data into geometry array
 	data.Copy(geometry.buffer, geomSlice)
-
-	//make a makeshift function to represent imported geometry
-	isInterpd := false
-	pred := VoxelShape(geomSlice, step[0], step[1], step[2])
-	geometry.shape = func(x, y, z float64) bool {
-		if !isInterpd {
-			util.Log("Warning! Geometry imported through ext_InitGeomFromOVF is about to be reinterpolated! Possible changes in geometry!")
-			isInterpd = true
-		}
-		return pred(x, y, z)
-	}
-
 	cleanMagnetization(geomSlice)
 }
 
-func (geometry *geom) setGeom(s Shape) {
+func (g *geom) setGeom(s Shape) {
+	if s == nil {
+		s = universe
+	}
+	// A newly supplied shape uses the current scripting coordinates, even
+	// when ShiftGeom has been disabled for some earlier window shifts.
+	dx, dy := geomShiftX-TotalShift, geomShiftY-TotalYShift
+	g.shape = func(x, y, z float64) bool { return s(x+dx, y+dy, z) }
+	g.imported = nil
+	g.renderGeom()
+}
+
+func (geometry *geom) renderGeom() {
 	SetBusy(true)
 	defer SetBusy(false)
 
-	if s == nil {
-		// TODO: would be nice not to save volume if entirely filled
-		s = universe
-	}
-
-	geometry.shape = s
+	arg("EdgeSmooth", edgeSmooth >= 0)
 	if geometry.Gpu().IsNil() {
 		geometry.buffer = cuda.NewSlice(1, geometry.Mesh().Size())
 	}
 
 	host := data.NewSlice(1, geometry.Gpu().Size())
-	array := host.Scalars()
-	V := host
-	v := array
+	v := host.Scalars()
 	n := geometry.Mesh().Size()
-	c := geometry.Mesh().CellSize()
-	cx, cy, cz := c[X], c[Y], c[Z]
-
 	progress, progmax := 0, n[Y]*n[Z]
-
 	var ok bool
 	for iz := 0; iz < n[Z]; iz++ {
 		for iy := 0; iy < n[Y]; iy++ {
-
 			progress++
 			util.Progress(progress, progmax, "Initializing geometry")
-
 			for ix := 0; ix < n[X]; ix++ {
-
-				r := Index2Coord(ix, iy, iz)
-				x0, y0, z0 := r[X], r[Y], r[Z]
-
-				// check if center and all vertices lie inside or all outside
-				allIn, allOut := true, true
-				if s(x0, y0, z0) {
-					allOut = false
-				} else {
-					allIn = false
-				}
-
-				if edgeSmooth != 0 { // center is sufficient if we're not really smoothing
-					for _, Δx := range []float64{-cx / 2, cx / 2} {
-						for _, Δy := range []float64{-cy / 2, cy / 2} {
-							for _, Δz := range []float64{-cz / 2, cz / 2} {
-								if s(x0+Δx, y0+Δy, z0+Δz) { // inside
-									allOut = false
-								} else {
-									allIn = false
-								}
-							}
-						}
-					}
-				}
-
-				switch {
-				case allIn:
-					v[iz][iy][ix] = 1
-					ok = true
-				case allOut:
-					v[iz][iy][ix] = 0
-				default:
-					v[iz][iy][ix] = geometry.cellVolume(ix, iy, iz)
-					ok = ok || (v[iz][iy][ix] != 0)
-				}
+				// Full subcell sampling also detects islands and holes that
+				// miss the center and corners of a cell.
+				v[iz][iy][ix] = geometry.cellVolume(ix, iy, iz)
+				ok = ok || v[iz][iy][ix] != 0
 			}
 		}
 	}
@@ -239,116 +209,178 @@ func (geometry *geom) setGeom(s Shape) {
 		util.Fatal("SetGeom: geometry completely empty")
 	}
 
-	data.Copy(geometry.buffer, V)
+	data.Copy(geometry.buffer, host)
 
 	cleanMagnetization(host)
 }
 
-// Sample edgeSmooth^3 points inside the cell to estimate its volume.
+// geomVolume is the original piecewise-constant OVF geometry. Keeping the
+// source avoids cumulative interpolation errors across repeated mesh changes.
+type geomVolume struct {
+	size   [3]int
+	cell   [3]float64
+	origin data.Vector // lower corner in the geometry coordinate frame
+	values []float32
+}
+
+// fraction integrates the source cell fractions over the destination cell.
+func (v *geomVolume) fraction(center data.Vector, cell [3]float64) float32 {
+	var lo, hi [3]float64
+	var first, last [3]int
+	denom := 1.0
+	for axis := range lo {
+		lo[axis] = (center[axis] - cell[axis]/2 - v.origin[axis]) / v.cell[axis]
+		hi[axis] = (center[axis] + cell[axis]/2 - v.origin[axis]) / v.cell[axis]
+		// Adjacent grids often reach an exact source boundary through
+		// different floating-point expressions. Snap roundoff to that boundary.
+		scale := (math.Abs(center[axis]) + cell[axis]/2 + math.Abs(v.origin[axis])) / v.cell[axis]
+		lo[axis] = snapGeomGridCoordinate(lo[axis], scale)
+		hi[axis] = snapGeomGridCoordinate(hi[axis], scale)
+		denom *= cell[axis] / v.cell[axis]
+		first[axis] = max(0, int(math.Floor(lo[axis])))
+		last[axis] = min(v.size[axis], int(math.Ceil(hi[axis])))
+	}
+	var sum float64
+	for z := first[Z]; z < last[Z]; z++ {
+		wz := max(0, min(hi[Z], float64(z+1))-max(lo[Z], float64(z)))
+		for y := first[Y]; y < last[Y]; y++ {
+			wy := max(0, min(hi[Y], float64(y+1))-max(lo[Y], float64(y)))
+			for x := first[X]; x < last[X]; x++ {
+				wx := max(0, min(hi[X], float64(x+1))-max(lo[X], float64(x)))
+				sum += wx * wy * wz * float64(v.values[data.Index(v.size, x, y, z)])
+			}
+		}
+	}
+	return float32(min(1, max(0, sum/denom)))
+}
+
+func snapGeomGridCoordinate(q, scale float64) float64 {
+	nearest := math.Round(q)
+	tolerance := 16 * (math.Nextafter(1, 2) - 1) * max(1, scale, math.Abs(q))
+	if math.Abs(q-nearest) <= tolerance {
+		return nearest
+	}
+	return q
+}
+
+// resize rebuilds analytic geometry or conservatively remaps an OVF source.
+func (g *geom) resize() {
+	g.buffer.Free()
+	g.buffer = data.NilSlice(1, Mesh().Size())
+	if g.imported != nil {
+		g.buffer = cuda.NewSlice(1, Mesh().Size())
+		host := data.NewSlice(1, Mesh().Size())
+		n := Mesh().Size()
+		for z := 0; z < n[Z]; z++ {
+			for y := 0; y < n[Y]; y++ {
+				for x := 0; x < n[X]; x++ {
+					host.Set(0, x, y, z, float64(g.imported.fraction(geomIndex2Coord(x, y, z), Mesh().CellSize())))
+				}
+			}
+		}
+		data.Copy(g.buffer, host)
+		cleanMagnetization(host)
+		return
+	}
+	// A nil shape denotes the default, fully filled geometry.
+	if g.shape != nil {
+		g.renderGeom()
+	}
+}
+
+// Sample the centers of edgeSmooth^3 subcells, or the cell center when disabled.
 func (g *geom) cellVolume(ix, iy, iz int) float32 {
-	r := Index2Coord(ix, iy, iz)
-	x0, y0, z0 := r[X], r[Y], r[Z]
+	return sampleGeomCell(g.shape, geomIndex2Coord(ix, iy, iz), Mesh().CellSize(), edgeSmooth)
+}
 
-	c := geometry.Mesh().CellSize()
-	cx, cy, cz := c[X], c[Y], c[Z]
-	s := geometry.shape
-	var vol float32
-
-	N := edgeSmooth
-	S := float64(edgeSmooth)
-
-	for dx := 0; dx < N; dx++ {
-		Δx := -cx/2 + (cx / (2 * S)) + (cx/S)*float64(dx)
-		for dy := 0; dy < N; dy++ {
-			Δy := -cy/2 + (cy / (2 * S)) + (cy/S)*float64(dy)
-			for dz := 0; dz < N; dz++ {
-				Δz := -cz/2 + (cz / (2 * S)) + (cz/S)*float64(dz)
-
-				if s(x0+Δx, y0+Δy, z0+Δz) { // inside
-					vol++
+func sampleGeomCell(s Shape, r data.Vector, c [3]float64, samples int) float32 {
+	if s == nil {
+		return 1
+	}
+	if samples == 0 {
+		if s(r[X], r[Y], r[Z]) {
+			return 1
+		}
+		return 0
+	}
+	S := float64(samples)
+	var count float64
+	for x := 0; x < samples; x++ {
+		dx := c[X] * ((float64(x)+0.5)/S - 0.5)
+		for y := 0; y < samples; y++ {
+			dy := c[Y] * ((float64(y)+0.5)/S - 0.5)
+			for z := 0; z < samples; z++ {
+				dz := c[Z] * ((float64(z)+0.5)/S - 0.5)
+				if s(r[X]+dx, r[Y]+dy, r[Z]+dz) {
+					count++
 				}
 			}
 		}
 	}
-	return vol / float32(N*N*N)
+	return float32(count / (S * S * S))
 }
 
 func (g *geom) GetCell(ix, iy, iz int) float64 {
-	return float64(cuda.GetCell(g.Gpu(), 0, ix, iy, iz))
+	s := g.Gpu()
+	data.Index(s.Size(), ix, iy, iz) // validate even for the implicit full mask
+	if s.IsNil() {
+		return 1
+	}
+	return float64(cuda.GetCell(s, 0, ix, iy, iz))
+}
+
+func (g *geom) shiftedCellVolume(ix, iy, iz int) float32 {
+	if g.imported != nil {
+		return g.imported.fraction(geomIndex2Coord(ix, iy, iz), Mesh().CellSize())
+	}
+	return g.cellVolume(ix, iy, iz)
 }
 
 func (g *geom) shift(dx int) {
-	// empty mask, nothing to do
-	if g == nil || g.buffer.IsNil() {
+	if dx == 0 || g == nil || g.buffer.IsNil() {
 		return
 	}
-
-	// allocated mask: shift
-	s := g.buffer
 	s2 := cuda.Buffer(1, g.Mesh().Size())
 	defer cuda.Recycle(s2)
-	newv := float32(1) // initially fill edges with 1's
-	cuda.ShiftX(s2, s, dx, newv, newv)
-	data.Copy(s, s2)
-
+	cuda.ShiftX(s2, g.buffer, dx, 1, 1)
+	data.Copy(g.buffer, s2)
 	n := Mesh().Size()
 	x1, x2 := shiftDirtyRange(dx, X)
-
-	for iz := 0; iz < n[Z]; iz++ {
-		for iy := 0; iy < n[Y]; iy++ {
-			for ix := x1; ix < x2; ix++ {
-				r := Index2Coord(ix, iy, iz) // includes shift
-				if !g.shape(r[X], r[Y], r[Z]) {
-					cuda.SetCell(g.buffer, 0, ix, iy, iz, 0) // a bit slowish, but hardly reached
-				}
+	for z := 0; z < n[Z]; z++ {
+		for y := 0; y < n[Y]; y++ {
+			for x := x1; x < x2; x++ {
+				cuda.SetCell(g.buffer, 0, x, y, z, g.shiftedCellVolume(x, y, z))
 			}
 		}
 	}
-
 }
 
 func (g *geom) shiftY(dy int) {
-	// empty mask, nothing to do
-	if g == nil || g.buffer.IsNil() {
+	if dy == 0 || g == nil || g.buffer.IsNil() {
 		return
 	}
-
-	// allocated mask: shift
-	s := g.buffer
 	s2 := cuda.Buffer(1, g.Mesh().Size())
 	defer cuda.Recycle(s2)
-	newv := float32(1) // initially fill edges with 1's
-	cuda.ShiftY(s2, s, dy, newv, newv)
-	data.Copy(s, s2)
-
+	cuda.ShiftY(s2, g.buffer, dy, 1, 1)
+	data.Copy(g.buffer, s2)
 	n := Mesh().Size()
 	y1, y2 := shiftDirtyRange(dy, Y)
-
-	for iz := 0; iz < n[Z]; iz++ {
-		for ix := 0; ix < n[X]; ix++ {
-			for iy := y1; iy < y2; iy++ {
-				r := Index2Coord(ix, iy, iz) // includes shift
-				if !g.shape(r[X], r[Y], r[Z]) {
-					cuda.SetCell(g.buffer, 0, ix, iy, iz, 0) // a bit slowish, but hardly reached
-				}
+	for z := 0; z < n[Z]; z++ {
+		for x := 0; x < n[X]; x++ {
+			for y := y1; y < y2; y++ {
+				cuda.SetCell(g.buffer, 0, x, y, z, g.shiftedCellVolume(x, y, z))
 			}
 		}
 	}
-
 }
 
-// range along component that needs to be refreshed after shift over d
-func shiftDirtyRange(d, comp int) (p1, p2 int) {
+// Range of newly exposed cells after shifting by d cells.
+func shiftDirtyRange(d, comp int) (int, int) {
 	n := Mesh().Size()[comp]
-	util.Argument(d != 0)
 	if d < 0 {
-		p1 = n + d
-		p2 = n
-	} else {
-		p1 = 0
-		p2 = d
+		return n + max(d, -n), n
 	}
-	return
+	return 0, min(d, n)
 }
 
 func (g *geom) Mesh() *data.Mesh { return Mesh() }

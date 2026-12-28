@@ -1,0 +1,43 @@
+// Region history retains discrete edits and snapshots across mesh changes.
+setmesh(4, 4, 1, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+defregion(1, circle(3e-9))
+defregion(2, shapefromregion(1))
+setgeom(shapefromregion(2))
+expect("nested shape inside", geom.getcell(1, 1, 0), 1, 0)
+expect("nested shape outside", geom.getcell(0, 0, 0), 0, 0)
+
+defregion(0, universe())
+defregioncell(17, 1, 1, 0)
+regions.setcell(2, 2, 0, 18)
+oldmask := shapefromregion(17)
+regions.setcell(1, 1, 0, 19)
+setgeom(oldmask)
+expect("frozen mask", geom.getcell(1, 1, 0), 1, 0)
+expect("frozen mask excludes other cell", geom.getcell(2, 2, 0), 0, 0)
+redefregion(18, 20)
+setmesh(8, 4, 1, 0.5e-9, 1e-9, 1e-9, 0, 0, 0)
+expect("cell edit after resize left", regions.getcell(2, 1, 0), 19, 0)
+expect("cell edit after resize right", regions.getcell(3, 1, 0), 19, 0)
+expect("redefinition after resize", regions.getcell(4, 2, 0), 20, 0)
+expect("background after resize", regions.getcell(0, 0, 0), 0, 0)
+
+shiftm = false
+shiftgeom = false
+shiftregions = false
+shift(1)
+fixedmask := shapefromregion(19)
+allregions := ext_allregionshapes()
+fixedall := allregions(19)
+setgeom(fixedmask)
+expect("fixed region mask", geom.getcell(2, 1, 0), 1, 0)
+setgeom(fixedall)
+expect("fixed discrete mask", geom.getcell(2, 1, 0), 1, 0)
+expect("fixed discrete mask adjacent", geom.getcell(1, 1, 0), 0, 0)
+setmesh(16, 4, 1, 0.25e-9, 1e-9, 1e-9, 0, 0, 0)
+expect("fixed region after resize", regions.getcell(4, 1, 0), 19, 0)
+
+shiftregions = true
+shift(1)
+expect("shifted discrete region", regions.getcell(5, 1, 0), 19, 0)
+setgeom(shapefromregion(19))
+expect("shifted history shape", geom.getcell(5, 1, 0), 1, 0)

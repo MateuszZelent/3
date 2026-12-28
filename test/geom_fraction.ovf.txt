@@ -1,0 +1,31 @@
+# OOMMF OVF 2.0
+# Segment count: 1
+# Begin: Segment
+# Begin: Header
+# Title: geometry fractions
+# meshtype: rectangular
+# meshunit: m
+# xmin: 0
+# ymin: 0
+# zmin: 0
+# xmax: 2e-9
+# ymax: 1e-9
+# zmax: 1e-9
+# valuedim: 1
+# valuelabels: geom
+# valueunits: 1
+# xbase: 5e-10
+# ybase: 5e-10
+# zbase: 5e-10
+# xnodes: 2
+# ynodes: 1
+# znodes: 1
+# xstepsize: 1e-9
+# ystepsize: 1e-9
+# zstepsize: 1e-9
+# End: Header
+# Begin: Data Text
+0.25
+0.625
+# End: Data Text
+# End: Segment

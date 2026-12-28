@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"math"
+	"reflect"
+
 	"github.com/mumax/3/cuda"
 	"github.com/mumax/3/data"
 	"github.com/mumax/3/util"
-	"reflect"
 )
 
 var M magnetization // reduced magnetization (unit length)
@@ -69,14 +71,21 @@ func (m *magnetization) String() string { return util.Sprint(m.Buffer().HostCopy
 
 // Set the value of one cell.
 func (m *magnetization) SetCell(ix, iy, iz int, v data.Vector) {
-	r := Index2Coord(ix, iy, iz)
-	if geometry.shape != nil && !geometry.shape(r[X], r[Y], r[Z]) {
+	if geometry.GetCell(ix, iy, iz) == 0 {
 		return
 	}
-	vNorm := v.Len()
+	v = unitMagnetization(v)
 	for c := 0; c < 3; c++ {
-		cuda.SetCell(m.Buffer(), c, ix, iy, iz, float32(v[c]/vNorm))
+		cuda.SetCell(m.Buffer(), c, ix, iy, iz, float32(v[c]))
 	}
+}
+
+func unitMagnetization(v data.Vector) data.Vector {
+	length := math.Hypot(math.Hypot(v[X], v[Y]), v[Z])
+	if !(length > 0) || math.IsInf(length, 0) {
+		panic(UserErr("magnetization must have a finite, nonzero length"))
+	}
+	return data.Vector{v[X] / length, v[Y] / length, v[Z] / length}
 }
 
 // Get the value of one cell.
@@ -119,6 +128,7 @@ func (m *magnetization) SetInShape(region Shape, conf Config) {
 
 // set m to config in region
 func (m *magnetization) SetRegion(region int, conf Config) {
+	defRegionId(region)
 	host := m.Buffer().HostCopy()
 	h := host.Vectors()
 	n := m.Mesh().Size()
@@ -132,10 +142,14 @@ func (m *magnetization) SetRegion(region int, conf Config) {
 				pos := Index2Coord(ix, iy, iz)
 				x, y, z := pos[X], pos[Y], pos[Z]
 				if regionsArr[iz][iy][ix] == r {
-					m := conf(x, y, z)
-					h[X][iz][iy][ix] = float32(m[X])
-					h[Y][iz][iy][ix] = float32(m[Y])
-					h[Z][iz][iy][ix] = float32(m[Z])
+					v := conf(x, y, z)
+					if v == (data.Vector{}) && geometry.GetCell(ix, iy, iz) == 0 {
+						continue
+					}
+					v = unitMagnetization(v)
+					h[X][iz][iy][ix] = float32(v[X])
+					h[Y][iz][iy][ix] = float32(v[Y])
+					h[Z][iz][iy][ix] = float32(v[Z])
 				}
 			}
 		}
@@ -143,10 +157,38 @@ func (m *magnetization) SetRegion(region int, conf Config) {
 	m.SetArray(host)
 }
 
-func (m *magnetization) resize() {
+// Sample at the physical centers of the new cells, extending the nearest
+// edge value where the new window reaches beyond the old one.
+func resampleMagnetization(src *data.Slice, oldCell [3]float64, mesh *data.Mesh) *data.Slice {
+	oldSize, size, cell := src.Size(), mesh.Size(), mesh.CellSize()
+	var from [3][]int
+	for axis, n := range size {
+		from[axis] = make([]int, n)
+		for i := range n {
+			x := (float64(i) - 0.5*float64(n-1)) * cell[axis]
+			idx := maskIndex(x, oldCell[axis], oldSize[axis])
+			from[axis][i] = max(0, min(idx, oldSize[axis]-1))
+		}
+	}
+	dst := data.NewSlice(VECTOR, size)
+	in, out := src.Host(), dst.Host()
+	for z, oz := range from[Z] {
+		for y, oy := range from[Y] {
+			base, oldBase := (z*size[Y]+y)*size[X], (oz*oldSize[Y]+oy)*oldSize[X]
+			for x, ox := range from[X] {
+				for c := range VECTOR {
+					out[c][base+x] = in[c][oldBase+ox]
+				}
+			}
+		}
+	}
+	return dst
+}
+
+func (m *magnetization) resize(oldCell [3]float64) {
 	backup := m.Buffer().HostCopy()
 	s2 := Mesh().Size()
-	resized := data.Resample(backup, s2)
+	resized := resampleMagnetization(backup, oldCell, Mesh())
 	m.buffer_.Free()
 	m.buffer_ = cuda.NewSlice(VECTOR, s2)
 	data.Copy(m.buffer_, resized)

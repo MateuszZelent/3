@@ -7,6 +7,7 @@ SetGridSize(Nx, Ny, Nz)
 SetCellSize(cs, cs, cs)
 
 d := 100e-9
+nVoxel := 0
 mask := NewScalarMask(Nx, Ny, Nz)
 for i := 0; i < Nx; i++ {
 	for j := 0; j < Ny; j++ {
@@ -17,6 +18,7 @@ for i := 0; i < Nx; i++ {
 			z2 := pow(r.Z(), 2)
 			if pow((x2+y2+z2), 0.5) < d/2 {
 				mask.Set(0, i, j, k, 1)
+				nVoxel++
 			}
 		}
 	}
@@ -36,7 +38,11 @@ SetGeom(Ellipsoid(d, d, 3*d/2))
 ExpectV("Too large m_avg", m.Average(), Vector(0.6658, -0.00345, 0.00593), 1e-5)
 print(m.Average())
 
-// Change cell size to see if voxels scale along
+// Every source voxel should occupy four new cells at the same physical position.
+SetGeom(Universe())
+m = Uniform(0, 0, 1)
+m.SetInShape(geomfrommask, Uniform(1, 0, 0))
 SetCellSize(cs/2, cs/2, cs)
 SetGeom(geomfrommask)
-ExpectV("New cellsize m_avg", m.Average(), Vector(0.25808, -0.00174, 0.00508), 1e-5)
+ExpectV("New cellsize m_avg", m.Average(), Vector(1, 0, 0), 0)
+Expect("Voxel volume", geom.Average(), 4.0*nVoxel/(Nx*Ny*Nz), 1e-6)

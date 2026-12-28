@@ -39,13 +39,12 @@ func Mesh() *data.Mesh {
 
 func arg(msg string, test bool) {
 	if !test {
-		panic(UserErr(msg + ": illegal arugment"))
+		panic(UserErr(msg + ": illegal argument"))
 	}
 }
 
 // Set the simulation mesh to Nx x Ny x Nz cells of given size.
-// Can be set only once at the beginning of the simulation.
-// TODO: dedup arguments from globals
+// When resizing, keep the old magnetization at the same physical coordinates.
 func SetMesh(Nx, Ny, Nz int, cellSizeX, cellSizeY, cellSizeZ float64, pbcx, pbcy, pbcz int) {
 	SetBusy(true)
 	defer SetBusy(false)
@@ -99,14 +98,12 @@ func SetMesh(Nx, Ny, Nz int, cellSizeX, cellSizeY, cellSizeZ float64, pbcx, pbcy
 		mfmconv_ = nil
 		cuda.FreeBuffers()
 
-		// resize everything
+		oldCell := globalmesh_.CellSize()
 		globalmesh_ = *data.NewMesh(Nx, Ny, Nz, cellSizeX, cellSizeY, cellSizeZ, pbc...)
 		if sizeChanged || cellSizeChanged {
-			M.resize()
+			M.resize(oldCell)
 			regions.resize()
-			geometry.buffer.Free()
-			geometry.buffer = data.NilSlice(1, Mesh().Size())
-			geometry.setGeom(geometry.shape)
+			geometry.resize()
 
 			// remove excitation extra terms if they don't fit anymore
 			// up to the user to add them again

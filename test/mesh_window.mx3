@@ -1,0 +1,39 @@
+// Resizing the box must not stretch a 2 nm magnetic domain.
+SetMesh(4, 4, 1, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+DefRegion(1, XRange(-1e-9, 1e-9))
+m = Uniform(0, 0, 1)
+m.SetRegion(1, Uniform(1, 0, 0))
+SetGridSize(8, 4, 1)
+for i:=0; i<8; i++ {
+    Expect("m follows region", m.GetCell(i, 2, 0).X(), regions.GetCell(i, 2, 0), 0)
+}
+Expect("physical width", m.Average().X(), 0.25, 0)
+EdgeSmooth = 8
+SetGeom(XRange(-10e-9, 0.25e-9))
+Expect("partial cell", geom.GetCell(4, 1, 0), 0.25, 0)
+m.SetCell(4, 1, 0, Vector(0, 2, 0))
+ExpectV("partial cell active", m.GetCell(4, 1, 0), Vector(0, 1, 0), 0)
+m.SetCell(5, 1, 0, Vector(0, 2, 0))
+ExpectV("outside stays empty", m.GetCell(5, 1, 0), Vector(0, 0, 0), 0)
+
+Shift(0)
+ExpectV("shift zero", m.GetCell(4, 1, 0), Vector(0, 1, 0), 0)
+ShiftGeom = false
+ShiftRegions = false
+Shift(1)
+SetMesh(16, 4, 1, 0.5e-9, 1e-9, 1e-9, 0, 0, 0)
+Expect("fixed region", regions.GetCell(6, 1, 0), 1, 0)
+Expect("fixed region end", regions.GetCell(10, 1, 0), 0, 0)
+Expect("fixed geometry", geom.GetCell(8, 1, 0), 0.5, 0)
+ShiftGeom = true
+ShiftRegions = true
+SetGeom(Universe())
+DefRegion(2, Universe())
+ShiftMagL = Vector(0, 1, 0)
+ShiftMagR = Vector(0, 0, 1)
+Shift(19)
+Expect("full replacement", regions.Average(), 2, 0)
+ExpectV("left fill", m.Average(), ShiftMagL, 0)
+Shift(-21)
+ExpectV("right fill", m.Average(), ShiftMagR, 0)
+Expect("actual distance", TotalShift, 0, 1e-20)

@@ -1,0 +1,19 @@
+// A subcell island and hole can miss the center and all corners.
+SetMesh(1, 1, 1, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+expect("implicit full geometry", geom.GetCell(0, 0, 0), 1, 0)
+EdgeSmooth = 8
+island := Circle(0.2e-9).Transl(0.25e-9, 0.25e-9, 0)
+SetGeom(island)
+expect("island", geom.GetCell(0, 0, 0), 0.0625, 1e-6)
+SetGeom(island.Inverse())
+expect("hole", geom.GetCell(0, 0, 0), 0.9375, 1e-6)
+
+// Newly exposed cells use the same subcell sampling as SetGeom.
+SetMesh(4, 1, 1, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+SetGeom(XRange(-2.75e-9, -1.25e-9))
+expect("initial boundary", geom.GetCell(0, 0, 0), 0.75, 1e-6)
+Shift(1)
+expect("new boundary", geom.GetCell(0, 0, 0), 0.75, 1e-6)
+expect("shifted boundary", geom.GetCell(1, 0, 0), 0.75, 1e-6)
+Shift(0)
+Shift(5)

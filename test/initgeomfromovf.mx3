@@ -34,11 +34,12 @@ save(m) // Can visualise with mumax-view
 SetGridSize(80, 50, 40) // Original is 40x25x20
 save(m)
 snapshot(geom)
-// Pot should just stay in the center, so these checks are the same as before but at coordinates +(20,12,10).
+// The centered offset is (20, 12.5, 10). Each new row overlaps two source rows equally.
+expect("conserved volume", geom.average(), 0.3413500/8, 1e-6)
 expect("geom", geom.GetCell(52,26,20), 1, 0)
 expect("geom", geom.GetCell(30,28,23), 1, 0)
 expect("geom", geom.GetCell(51,22,17), 1, 0)
-expect("geom", geom.GetCell(30,14,16), 1, 0)
+expect("geom", geom.GetCell(30,14,16), 0.5, 0) // source rows 1 and 2 have fractions 0 and 1
 expect("geom", geom.GetCell(40,24,10), 1, 0) // Bottom face of pot
 expect("geom", geom.GetCell(43,28,27), 0, 0)
 expect("geom", geom.GetCell(56,20,10), 0, 0)

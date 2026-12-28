@@ -212,11 +212,15 @@ func myFmt(msg []interface{}) []interface{} {
 
 // converts cell index to coordinate, internal coordinates
 func Index2Coord(ix, iy, iz int) data.Vector {
+	return index2CoordAtShift(ix, iy, iz, TotalShift, TotalYShift)
+}
+
+func index2CoordAtShift(ix, iy, iz int, shiftX, shiftY float64) data.Vector {
 	m := Mesh()
 	n := m.Size()
 	c := m.CellSize()
-	x := c[X]*(float64(ix)-0.5*float64(n[X]-1)) - TotalShift
-	y := c[Y]*(float64(iy)-0.5*float64(n[Y]-1)) - TotalYShift
+	x := c[X]*(float64(ix)-0.5*float64(n[X]-1)) - shiftX
+	y := c[Y]*(float64(iy)-0.5*float64(n[Y]-1)) - shiftY
 	z := c[Z] * (float64(iz) - 0.5*float64(n[Z]-1))
 	return data.Vector{x, y, z}
 }

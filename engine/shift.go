@@ -6,6 +6,7 @@ import (
 )
 
 var (
+	geomShiftX, geomShiftY                     float64                        // displacement actually applied to the geometry
 	TotalShift, TotalYShift                    float64                        // accumulated window shift (X and Y) in meter
 	ShiftMagL, ShiftMagR, ShiftMagU, ShiftMagD data.Vector                    // when shifting m, put these value at the left/right edge.
 	ShiftM, ShiftGeom, ShiftRegions            bool        = true, true, true // should shift act on magnetization, geometry, regions?
@@ -13,7 +14,8 @@ var (
 )
 
 func init() {
-	DeclFunc("Shift", Shift, "Shifts the simulation by +1/-1 cells along X")
+	DeclFunc("Shift", Shift, "Shifts the simulation by a signed number of cells along X")
+	DeclFunc("YShift", YShift, "Shifts the simulation by a signed number of cells along Y")
 	DeclVar("EdgeCarryShift", &EdgeCarryShift, "Whether to use the current magnetization at the border for the cells inserted by Shift (default=false)")
 	DeclVar("ShiftMagL", &ShiftMagL, "Upon shift, insert this magnetization from the left")
 	DeclVar("ShiftMagR", &ShiftMagR, "Upon shift, insert this magnetization from the right")
@@ -29,60 +31,79 @@ func init() {
 func GetShiftPos() float64  { return -TotalShift }
 func GetShiftYPos() float64 { return -TotalYShift }
 
+func geomIndex2Coord(ix, iy, iz int) data.Vector {
+	return index2CoordAtShift(ix, iy, iz, geomShiftX, geomShiftY)
+}
+
 // shift the simulation window over dx cells in X direction
 func Shift(dx int) {
-	TotalShift += float64(dx) * Mesh().CellSize()[X] // needed to re-init geom, regions
+	if dx == 0 {
+		return
+	}
+	distance := float64(dx) * Mesh().CellSize()[X]
+	TotalShift += distance
+	// Once the whole window is replaced, only the physical offset can grow.
+	n := Mesh().Size()[X]
+	dx = max(-n, min(n, dx))
 	if ShiftM {
-		shiftMag(M.Buffer(), dx) // TODO: M.shift?
+		shiftMag(M.Buffer(), dx, X)
 	}
 	if ShiftRegions {
+		regionShiftX += distance
 		regions.shift(dx)
 	}
 	if ShiftGeom {
+		geomShiftX += distance
 		geometry.shift(dx)
 	}
 	M.normalize()
 }
 
-func shiftMag(m *data.Slice, dx int) {
-	m2 := cuda.Buffer(1, m.Size())
-	defer cuda.Recycle(m2)
-	for c := 0; c < m.NComp(); c++ {
-		comp := m.Comp(c)
-		if EdgeCarryShift {
-			cuda.ShiftEdgeCarryX(m2, comp, m.Comp((c+1)%3), m.Comp((c+2)%3), dx, float32(ShiftMagL[c]), float32(ShiftMagR[c]))
-		} else {
-			cuda.ShiftX(m2, comp, dx, float32(ShiftMagL[c]), float32(ShiftMagR[c]))
-		}
-		data.Copy(comp, m2) // str0 ?
-	}
-}
-
 // shift the simulation window over dy cells in Y direction
 func YShift(dy int) {
-	TotalYShift += float64(dy) * Mesh().CellSize()[Y] // needed to re-init geom, regions
+	if dy == 0 {
+		return
+	}
+	distance := float64(dy) * Mesh().CellSize()[Y]
+	TotalYShift += distance
+	n := Mesh().Size()[Y]
+	dy = max(-n, min(n, dy))
 	if ShiftM {
-		shiftMagY(M.Buffer(), dy)
+		shiftMag(M.Buffer(), dy, Y)
 	}
 	if ShiftRegions {
+		regionShiftY += distance
 		regions.shiftY(dy)
 	}
 	if ShiftGeom {
+		geomShiftY += distance
 		geometry.shiftY(dy)
 	}
 	M.normalize()
 }
 
-func shiftMagY(m *data.Slice, dy int) {
-	m2 := cuda.Buffer(1, m.Size())
-	defer cuda.Recycle(m2)
-	for c := 0; c < m.NComp(); c++ {
-		comp := m.Comp(c)
-		if EdgeCarryShift {
-			cuda.ShiftEdgeCarryY(m2, comp, m.Comp((c+1)%3), m.Comp((c+2)%3), dy, float32(ShiftMagU[c]), float32(ShiftMagD[c]))
-		} else {
-			cuda.ShiftY(m2, comp, dy, float32(ShiftMagU[c]), float32(ShiftMagD[c]))
+func shiftMag(m *data.Slice, delta, axis int) {
+	shift, carry := cuda.ShiftX, cuda.ShiftEdgeCarryX
+	low, high := ShiftMagL, ShiftMagR
+	if axis == Y {
+		shift, carry = cuda.ShiftY, cuda.ShiftEdgeCarryY
+		low, high = ShiftMagD, ShiftMagU
+	}
+	if EdgeCarryShift {
+		// Each kernel decides whether the original edge vector was zero.
+		// Keep all three source components intact until the last decision.
+		dst := cuda.Buffer(VECTOR, m.Size())
+		defer cuda.Recycle(dst)
+		for c := range VECTOR {
+			carry(dst.Comp(c), m.Comp(c), m.Comp((c+1)%3), m.Comp((c+2)%3), delta, float32(low[c]), float32(high[c]))
 		}
-		data.Copy(comp, m2) // str0 ?
+		data.Copy(m, dst)
+		return
+	}
+	dst := cuda.Buffer(1, m.Size())
+	defer cuda.Recycle(dst)
+	for c := range VECTOR {
+		shift(dst, m.Comp(c), delta, float32(low[c]), float32(high[c]))
+		data.Copy(m.Comp(c), dst)
 	}
 }

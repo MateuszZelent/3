@@ -1,12 +1,17 @@
 package engine
 
 import (
+	"fmt"
+
 	"github.com/mumax/3/cuda"
 	"github.com/mumax/3/data"
 	"github.com/mumax/3/util"
 )
 
 var regions = Regions{info: info{1, "regions", ""}} // global regions map
+
+// Region coordinates follow the window only when ShiftRegions is enabled.
+var regionShiftX, regionShiftY float64
 
 const NREGION = 256 // maximum number of regions, limited by size of byte.
 
@@ -23,8 +28,13 @@ func init() {
 
 func ShapeFromRegion(id int) Shape {
 	defRegionId(id)
+	// Freeze the history here. A shape may itself be used in a later region
+	// definition, so consulting the live history would recurse into itself.
+	regions.cellEdits = nil
+	hist := append([]func(x, y, z float64) int(nil), regions.hist...)
+	dx, dy := TotalShift-regionShiftX, TotalYShift-regionShiftY
 	return func(x, y, z float64) bool {
-		return regions.get(data.Vector{x, y, z}) == id
+		return regionAt(hist, x+dx, y+dy, z) == id
 	}
 }
 
@@ -34,9 +44,70 @@ func RegionFromCoordinate(x, y, z int) int {
 
 // stores the region index for each cell
 type Regions struct {
-	gpuCache *cuda.Bytes                 // TODO: rename: buffer
-	hist     []func(x, y, z float64) int // history of region set operations
+	gpuCache  *cuda.Bytes                 // TODO: rename: buffer
+	hist      []func(x, y, z float64) int // history of region set operations
+	cellEdits *regionCellEdits            // mutable tail, until history is captured
 	info
+}
+
+type regionCellEdits struct {
+	grid   regionGrid
+	values map[int]byte
+}
+
+// regionGrid maps coordinates in a captured window to its cells. The shift
+// is part of the grid so that later shifts and mesh changes cannot alter it.
+type regionGrid struct {
+	size   [3]int
+	cell   [3]float64
+	sx, sy float64
+}
+
+func currentRegionGrid(sx, sy float64) regionGrid {
+	return regionGrid{Mesh().Size(), Mesh().CellSize(), sx, sy}
+}
+
+func (g regionGrid) index(x, y, z float64) (int, bool) {
+	coord := [3]float64{x + g.sx, y + g.sy, z}
+	var ijk [3]int
+	for axis := range ijk {
+		v := coord[axis]/g.cell[axis] + float64(g.size[axis])*0.5
+		// Check before converting to int, including NaN and negative fractions.
+		if !(v >= 0 && v < float64(g.size[axis])) {
+			return 0, false
+		}
+		ijk[axis] = int(v)
+	}
+	return data.Index(g.size, ijk[X], ijk[Y], ijk[Z]), true
+}
+
+// recordSnapshot records a private copy of a discrete map in the region frame.
+// Outside its original window, earlier analytical definitions still apply.
+func (r *Regions) recordSnapshot(host []byte) {
+	r.cellEdits = nil
+	g := currentRegionGrid(regionShiftX, regionShiftY)
+	if len(host) != prod(g.size) {
+		panic("region snapshot size does not match mesh")
+	}
+	values := append([]byte(nil), host...)
+	r.hist = append(r.hist, func(x, y, z float64) int {
+		if i, ok := g.index(x, y, z); ok {
+			return int(values[i])
+		}
+		return -1
+	})
+}
+
+// define records a function expressed in the current laboratory frame.
+func (r *Regions) define(f func(x, y, z float64) int) {
+	r.cellEdits = nil
+	dx, dy := TotalShift-regionShiftX, TotalYShift-regionShiftY
+	if dx != 0 || dy != 0 {
+		original := f
+		f = func(x, y, z float64) int { return original(x-dx, y-dy, z) }
+	}
+	r.render(f)
+	r.hist = append(r.hist, f)
 }
 
 func (r *Regions) alloc() {
@@ -46,6 +117,7 @@ func (r *Regions) alloc() {
 }
 
 func (r *Regions) resize() {
+	r.cellEdits = nil
 	newSize := Mesh().Size()
 	r.gpuCache.Free()
 	r.gpuCache = cuda.NewBytes(prod(newSize))
@@ -64,8 +136,7 @@ func DefRegion(id int, s Shape) {
 			return -1
 		}
 	}
-	regions.render(f)
-	regions.hist = append(regions.hist, f)
+	regions.define(f)
 }
 
 // Redefine a region with a given ID to a new ID
@@ -74,17 +145,10 @@ func RedefRegion(startId, endId int) {
 	defRegionId(startId)
 	defRegionId(endId)
 
-	hist_len := len(regions.hist) // Only consider hist before this Redef to avoid recursion
+	regions.cellEdits = nil
+	hist := append([]func(x, y, z float64) int(nil), regions.hist...)
 	f := func(x, y, z float64) int {
-		value := -1
-		for i := hist_len - 1; i >= 0; i-- {
-			f_other := regions.hist[i]
-			region := f_other(x, y, z)
-			if region >= 0 {
-				value = region
-				break
-			}
-		}
+		value := regionAt(hist, x, y, z)
 		if value == startId {
 			return endId
 		} else {
@@ -105,7 +169,7 @@ func (r *Regions) render(f func(x, y, z float64) int) {
 	for iz := 0; iz < n[Z]; iz++ {
 		for iy := 0; iy < n[Y]; iy++ {
 			for ix := 0; ix < n[X]; ix++ {
-				r := Index2Coord(ix, iy, iz)
+				r := index2CoordAtShift(ix, iy, iz, regionShiftX, regionShiftY)
 				region := f(r[X], r[Y], r[Z])
 				if region >= 0 {
 					arr[iz][iy][ix] = byte(region)
@@ -137,10 +201,13 @@ func (r *Regions) redefine(startId, endId int) {
 
 // get the region for position R based on the history
 func (r *Regions) get(R data.Vector) int {
+	return regionAt(r.hist, R[X], R[Y], R[Z])
+}
+
+func regionAt(hist []func(x, y, z float64) int, x, y, z float64) int {
 	// reverse order, last one set wins.
-	for i := len(r.hist) - 1; i >= 0; i-- {
-		f := r.hist[i]
-		region := f(R[X], R[Y], R[Z])
+	for i := len(hist) - 1; i >= 0; i-- {
+		region := hist[i](x, y, z)
 		if region >= 0 {
 			return region
 		}
@@ -154,18 +221,16 @@ func (r *Regions) HostArray() [][][]byte {
 
 func (r *Regions) HostList() []byte {
 	regionsList := make([]byte, r.Mesh().NCell())
-	regions.gpuCache.Download(regionsList)
+	r.gpuCache.Download(regionsList)
 	return regionsList
 }
 
 func DefRegionCell(id int, x, y, z int) {
-	defRegionId(id)
-	index := data.Index(Mesh().Size(), x, y, z)
-	regions.gpuCache.Set(index, byte(id))
+	regions.SetCell(x, y, z, id)
 }
 
 // Load regions from ovf file, use first component.
-// Regions should be between 0 and 256
+// Region IDs must be integers in [0, NREGION).
 func (r *Regions) LoadFile(fname string) {
 	inSlice := LoadFile(fname)
 	n := r.Mesh().Size()
@@ -178,14 +243,15 @@ func (r *Regions) LoadFile(fname string) {
 		for iy := 0; iy < n[Y]; iy++ {
 			for ix := 0; ix < n[X]; ix++ {
 				val := inArr[iz][iy][ix]
-				if val < 0 || val >= NREGION {
-					util.Fatal("regions.LoadFile(", fname, "): all values should be between 0 & ", NREGION-1, ", have: ", val)
+				if !(val >= 0 && val < NREGION) || val != float32(int(val)) {
+					panic(UserErr(fmt.Sprintf("regions.LoadFile(%s): region ids must be integers between 0 and %d, have %v", fname, NREGION-1, val)))
 				}
 				arr[iz][iy][ix] = byte(val)
 			}
 		}
 	}
 	r.gpuCache.Upload(l)
+	r.recordSnapshot(l)
 }
 
 func (r *Regions) average() []float64 {
@@ -200,9 +266,26 @@ func (r *Regions) Average() float64 { return r.average()[0] }
 
 // Set the region of one cell
 func (r *Regions) SetCell(ix, iy, iz int, region int) {
+	defRegionId(region)
 	size := Mesh().Size()
 	i := data.Index(size, ix, iy, iz)
 	r.gpuCache.Set(i, byte(region))
+	g := currentRegionGrid(regionShiftX, regionShiftY)
+	// Group consecutive edits so a large cell-by-cell assignment is replayed
+	// in one rasterization after a resize. Capturing history freezes the group.
+	if r.cellEdits == nil || r.cellEdits.grid != g {
+		edits := &regionCellEdits{grid: g, values: make(map[int]byte)}
+		r.cellEdits = edits
+		r.hist = append(r.hist, func(x, y, z float64) int {
+			if j, ok := edits.grid.index(x, y, z); ok {
+				if value, found := edits.values[j]; found {
+					return int(value)
+				}
+			}
+			return -1
+		})
+	}
+	r.cellEdits.values[i] = byte(region)
 }
 
 func (r *Regions) GetCell(ix, iy, iz int) int {
@@ -213,7 +296,7 @@ func (r *Regions) GetCell(ix, iy, iz int) int {
 
 func defRegionId(id int) {
 	if id < 0 || id >= NREGION {
-		util.Fatalf("region id should be 0 - %v, have: %v", NREGION-1, id)
+		panic(UserErr(fmt.Sprintf("region id should be 0 - %v, have: %v", NREGION-1, id)))
 	}
 	checkMesh()
 }
@@ -275,6 +358,9 @@ func reshapeBytes(array []byte, size [3]int) [][][]byte {
 }
 
 func (b *Regions) shift(dx int) {
+	if dx == 0 {
+		return
+	}
 	// TODO: return if no regions defined
 	r1 := b.Gpu()
 	r2 := cuda.NewBytes(b.Mesh().NCell()) // TODO: somehow recycle
@@ -285,21 +371,23 @@ func (b *Regions) shift(dx int) {
 
 	n := Mesh().Size()
 	x1, x2 := shiftDirtyRange(dx, X)
+	host := b.HostList()
 
 	for iz := 0; iz < n[Z]; iz++ {
 		for iy := 0; iy < n[Y]; iy++ {
 			for ix := x1; ix < x2; ix++ {
-				r := Index2Coord(ix, iy, iz) // includes shift
-				reg := b.get(r)
-				if reg != 0 {
-					b.SetCell(ix, iy, iz, reg) // a bit slowish, but hardly reached
-				}
+				r := index2CoordAtShift(ix, iy, iz, regionShiftX, regionShiftY)
+				host[data.Index(n, ix, iy, iz)] = byte(b.get(r))
 			}
 		}
 	}
+	b.gpuCache.Upload(host)
 }
 
 func (b *Regions) shiftY(dy int) {
+	if dy == 0 {
+		return
+	}
 	// TODO: return if no regions defined
 	r1 := b.Gpu()
 	r2 := cuda.NewBytes(b.Mesh().NCell()) // TODO: somehow recycle
@@ -310,18 +398,17 @@ func (b *Regions) shiftY(dy int) {
 
 	n := Mesh().Size()
 	y1, y2 := shiftDirtyRange(dy, Y)
+	host := b.HostList()
 
 	for iz := 0; iz < n[Z]; iz++ {
 		for ix := 0; ix < n[X]; ix++ {
 			for iy := y1; iy < y2; iy++ {
-				r := Index2Coord(ix, iy, iz) // includes shift
-				reg := b.get(r)
-				if reg != 0 {
-					b.SetCell(ix, iy, iz, reg) // a bit slowish, but hardly reached
-				}
+				r := index2CoordAtShift(ix, iy, iz, regionShiftX, regionShiftY)
+				host[data.Index(n, ix, iy, iz)] = byte(b.get(r))
 			}
 		}
 	}
+	b.gpuCache.Upload(host)
 }
 
 func (r *Regions) Mesh() *data.Mesh { return Mesh() }

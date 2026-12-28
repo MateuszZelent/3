@@ -1,0 +1,20 @@
+// The fallback for an empty edge is a complete vector, even in carry mode.
+SetMesh(4, 4, 1, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+EdgeCarryShift = true
+SetGeom(XRange(-2e-9, -1e-9).Inverse())
+ShiftMagL = Vector(0.6, 0.8, 0)
+Shift(1)
+ExpectV("left fallback", m.GetCell(0, 1, 0), ShiftMagL, 1e-6)
+
+SetGeom(YRange(-2e-9, -1e-9).Inverse())
+ShiftMagD = Vector(0, 0.6, 0.8)
+ShiftMagU = Vector(1, 0, 0)
+YShift(1)
+ExpectV("bottom fallback", m.GetCell(1, 0, 0), ShiftMagD, 1e-6)
+SetGeom(Universe())
+EdgeCarryShift = false
+YShift(-1)
+ExpectV("top edge", m.GetCell(1, 3, 0), ShiftMagU, 1e-6)
+YShift(0)
+YShift(5)
+ExpectV("bottom edge", m.Average(), ShiftMagD, 1e-6)
