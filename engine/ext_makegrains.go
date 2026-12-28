@@ -3,6 +3,8 @@ package engine
 import (
 	"math"
 	"math/rand"
+
+	"github.com/mumax/3/util"
 )
 
 func init() {
@@ -15,8 +17,7 @@ func Voronoi(grainsize float64, numRegions, seed int) {
 	defer SetBusy(false)
 
 	t := newTesselation(grainsize, numRegions, int64(seed))
-	regions.hist = append(regions.hist, t.RegionOf)
-	regions.render(t.RegionOf)
+	regions.define(t.RegionOf)
 }
 
 type tesselation struct {
@@ -39,8 +40,12 @@ type center struct {
 
 // nRegion exclusive
 func newTesselation(grainsize float64, nRegion int, seed int64) *tesselation {
+	validateGrainParameters(grainsize, 0, nRegion)
+	// Preserve the historical tile size rounding used by seeded 2D grains.
+	tilesize := float64(float32(grainsize * TILE))
+	util.AssertMsg(tilesize > 0 && !math.IsInf(tilesize, 0), "grain size is outside the supported tile size range")
 	return &tesselation{grainsize,
-		float64(float32(grainsize * TILE)), // expect 4 grains/block, 36 per 3x3 blocks = safe, relatively round number
+		tilesize, // expect 4 grains/block, 36 per 3x3 blocks = safe, relatively round number
 		nRegion,
 		make(map[int2][]center),
 		seed,
@@ -120,4 +125,11 @@ func (t *tesselation) poisson(lambda float64) int {
 		p *= t.rnd.Float64()
 	}
 	return k - 1
+}
+
+// Region IDs are stored in one byte. Check the complete range before any
+// conversion so that invalid input cannot silently wrap around.
+func validateGrainParameters(grainsize float64, startRegion, nRegion int) {
+	util.AssertMsg(grainsize > 0 && !math.IsInf(grainsize, 0) && !math.IsNaN(grainsize), "grain size must be finite and positive")
+	util.AssertMsg(startRegion >= 0 && startRegion < NREGION && nRegion > 0 && nRegion <= NREGION-startRegion, "invalid grain region range")
 }

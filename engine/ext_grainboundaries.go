@@ -2,6 +2,8 @@ package engine
 
 import (
 	"math"
+
+	"github.com/mumax/3/util"
 )
 
 var (
@@ -11,13 +13,20 @@ var (
 )
 
 func init() {
-	DeclFunc("ext_grainboundaries", ext_grainboundaries, "(startregion, numgrains, offset, boundarythickness, zeroflag). Given existing regions, reassigns grain boundaries of boundarythickness to new region values, starting at offset. Zeroflag: 1 = region0 is normal, 0 = region0 acts as edge but no boundary itself, -1 = ignore region0 entirely. grainboundary_edgeX/Y/Z control whether simulatiion box edges are treated as grainboundaries.")
+	DeclFunc("ext_grainboundaries", ext_grainboundaries, "(startregion, numgrains, offset, boundarythickness, zeroflag). Given existing regions, reassigns boundaries for numgrains consecutive regions starting at startregion to region + offset. Boundary thickness is measured in metres. Zeroflag: 1 = region0 is normal, 0 = region0 acts as edge but no boundary itself, -1 = ignore region0 entirely. grainboundary_edgeX/Y/Z control whether simulation box edges are treated as grainboundaries.")
 	DeclVar("ext_grainboundary_edgeX", &ext_grainboundary_edgeX, "Treat X edges of simulation box as boundaries. Ignored if PBC in X direction enabled (default= true)")
 	DeclVar("ext_grainboundary_edgeY", &ext_grainboundary_edgeY, "Treat Y edges of simulation box as boundaries. Ignored if PBC in Y direction enabled (default= true)")
 	DeclVar("ext_grainboundary_edgeZ", &ext_grainboundary_edgeZ, "Treat Z edges of simulation box as boundaries. Ignored if PBC in Z direction enabled (default= false)")
 }
 
 func ext_grainboundaries(startregion, numgrains, offset int, boundarythickness float64, zeroflag int) {
+	util.AssertMsg(startregion >= 0 && startregion < NREGION && numgrains > 0 && numgrains <= NREGION-startregion, "invalid grain region range")
+	util.AssertMsg(offset >= -startregion && offset <= NREGION-startregion-numgrains, "grain boundary region offset is out of range")
+	util.AssertMsg(zeroflag >= -1 && zeroflag <= 1, "zeroflag must be -1, 0 or 1")
+	util.AssertMsg(!math.IsNaN(boundarythickness) && !math.IsInf(boundarythickness, 0) && boundarythickness >= 0, "boundary thickness must be finite and nonnegative")
+	if boundarythickness == 0 {
+		return
+	}
 	r := &regions
 	mesh := r.Mesh()
 	size := mesh.Size()
@@ -31,19 +40,22 @@ func ext_grainboundaries(startregion, numgrains, offset int, boundarythickness f
 	origArr := reshapeBytes(orig, size)
 
 	rx, ry, rz := boundarythickness/cx, boundarythickness/cy, boundarythickness/cz
-	Rx, Ry, Rz := int(rx), int(ry), int(rz)                      // Round down to nearest integer for optimal for loops
-	rxSqInv, rySqInv, rzSqInv := 1/(rx*rx), 1/(ry*ry), 1/(rz*rz) // Axes of the circle in cell lengths (squared inverse)
-
-	dx := make([]int, 0, (2*Rx+1)*(2*Ry+1)*(2*Rz+1))
-	dy := make([]int, 0, (2*Rx+1)*(2*Ry+1)*(2*Rz+1))
-	dz := make([]int, 0, (2*Rx+1)*(2*Ry+1)*(2*Rz+1))
+	// Offsets beyond the box cannot add a new neighbor. For nonperiodic
+	// axes, one step outside the box is enough to detect an edge.
+	radius := func(r float64, n int) int {
+		if r >= float64(n) {
+			return n
+		}
+		return int(r)
+	}
+	Rx, Ry, Rz := radius(rx, Nx), radius(ry, Ny), radius(rz, Nz)
+	offsets := make([][3]int, 0)
 	for k := -Rz; k <= Rz; k++ {
 		for j := -Ry; j <= Ry; j++ {
 			for i := -Rx; i <= Rx; i++ {
-				if float64(i*i)*rxSqInv+float64(j*j)*rySqInv+float64(k*k)*rzSqInv <= 1. {
-					dx = append(dx, i)
-					dy = append(dy, j)
-					dz = append(dz, k)
+				x, y, z := float64(i)/rx, float64(j)/ry, float64(k)/rz
+				if x*x+y*y+z*z <= 1 {
+					offsets = append(offsets, [3]int{i, j, k})
 				}
 			}
 		}
@@ -54,19 +66,19 @@ func ext_grainboundaries(startregion, numgrains, offset int, boundarythickness f
 			for ix := 0; ix < Nx; ix++ {
 				reg := int(origArr[iz][iy][ix])
 
-				if (zeroflag == -1 && reg == 0) || (zeroflag == 0 && reg == 0) {
+				if zeroflag != 1 && reg == 0 {
 					continue
 				}
 
-				if reg < startregion || reg > startregion+numgrains {
+				if reg < startregion || reg >= startregion+numgrains {
 					continue
 				}
 
 				isBoundary := false
-				for i := 0; i < len(dx); i++ {
-					nx := wrapPBC(ix+dx[i], X)
-					ny := wrapPBC(iy+dy[i], Y)
-					nz := wrapPBC(iz+dz[i], Z)
+				for _, d := range offsets {
+					nx := wrapPBC(ix+d[X], X)
+					ny := wrapPBC(iy+d[Y], Y)
+					nz := wrapPBC(iz+d[Z], Z)
 
 					outX := nx < 0 || nx >= Nx
 					outY := ny < 0 || ny >= Ny
@@ -99,23 +111,5 @@ func ext_grainboundaries(startregion, numgrains, offset int, boundarythickness f
 
 	// Upload updated host array to GPU
 	r.gpuCache.Upload(host)
-	arr := reshapeBytes(host, size)
-	f := func(x, y, z float64) int {
-		ix := floatToIndex(x, Nx)
-		iy := floatToIndex(y, Ny)
-		iz := floatToIndex(z, Nz)
-		return int(arr[iz][iy][ix])
-	}
-	r.hist = append(r.hist, f)
-}
-
-func floatToIndex(x float64, N int) int {
-	ix := int(math.Round(x))
-	if ix < 0 {
-		ix = 0
-	}
-	if ix >= N {
-		ix = N - 1
-	}
-	return ix
+	r.recordSnapshot(host)
 }

@@ -1,0 +1,33 @@
+// A nonempty mask must receive at least one valid region even for large grains.
+SetMesh(8, 8, 2, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+ext_grainCutShape = false
+ext_make3dgrains(10e-9, 5, 1, Universe(), 0)
+for k := 0; k < 2; k++ {
+    for j := 0; j < 8; j++ {
+        for i := 0; i < 8; i++ {
+            expect("large grain", regions.getcell(i, j, k), 5, 0)
+        }
+    }
+}
+// Empty masks leave existing regions unchanged in either cut mode.
+DefRegion(9, Universe())
+ext_grainCutShape = true
+ext_make3dgrains(1e-9, 5, 3, Circle(0), 3)
+for k := 0; k < 2; k++ {
+    for j := 0; j < 8; j++ {
+        for i := 0; i < 8; i++ {
+            expect("empty mask", regions.getcell(i, j, k), 9, 0)
+        }
+    }
+}
+// Small grains must work even when their expected count exceeds the cell count.
+ext_grainCutShape = false
+ext_make3dgrains(1e-9, 5, 3, Universe(), 3)
+for k := 0; k < 2; k++ {
+    for j := 0; j < 8; j++ {
+        for i := 0; i < 8; i++ {
+            id := regions.getcell(i, j, k)
+            ExpectB("small grain ID in range", id >= 5 && id < 8, true)
+        }
+    }
+}
