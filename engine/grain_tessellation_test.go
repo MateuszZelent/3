@@ -25,7 +25,7 @@ func TestGrainParametersRejectInvalidInputs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
+				if _, ok := recover().(UserErr); !ok {
 					t.Fatal("expected invalid grain parameters to panic")
 				}
 			}()
@@ -53,7 +53,7 @@ func TestGrainBoundaryRejectsInvalidRanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
+				if _, ok := recover().(UserErr); !ok {
 					t.Fatal("expected invalid boundary parameters to panic")
 				}
 			}()

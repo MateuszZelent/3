@@ -89,12 +89,13 @@ func TestMaterialRegionValidationAndUniformSentinel(t *testing.T) {
 		{"negative region", func() { scalar.SetRegionValueGo(-2, 1) }},
 		{"large region", func() { scalar.SetRegionFuncGo(NREGION, func() float64 { return 1 }) }},
 		{"vector region", func() { vector.SetRegionFn(NREGION, func() [3]float64 { return [3]float64{} }) }},
+		{"out of range lookup", func() { scalar.GetRegion(NREGION) }},
 		{"regional query", func() { scalar.Region(NREGION) }},
 		{"negative query", func() { excitation.Region(-1) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
+				if _, ok := recover().(UserErr); !ok {
 					t.Fatal("expected invalid region to panic")
 				}
 			}()

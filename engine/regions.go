@@ -295,10 +295,14 @@ func (r *Regions) GetCell(ix, iy, iz int) int {
 }
 
 func defRegionId(id int) {
+	checkRegionID(id)
+	checkMesh()
+}
+
+func checkRegionID(id int) {
 	if id < 0 || id >= NREGION {
 		panic(UserErr(fmt.Sprintf("region id should be 0 - %v, have: %v", NREGION-1, id)))
 	}
-	checkMesh()
 }
 
 // normalized volume (0..1) of region.

@@ -5,8 +5,6 @@ package engine
 import (
 	"math"
 	"math/rand"
-
-	"github.com/mumax/3/util"
 )
 
 // Version 2 samples distinct cell centers and clamps the count to the mask size.
@@ -52,7 +50,7 @@ type cellLocs struct{ x, y, z float64 }
 // nRegion exclusive
 func newTesselation3d(grainsize float64, nRegion int, seed int64, startRegion int, inputShape Shape) *tesselation3d {
 	validateGrainParameters(grainsize, startRegion, nRegion)
-	util.AssertMsg(inputShape != nil, "grain shape must be defined")
+	checkGrainArgument(inputShape != nil, "grain shape must be defined")
 	t := tesselation3d{grainsize,
 		nRegion,
 		rand.New(rand.NewSource(seed)),

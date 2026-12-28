@@ -3,8 +3,6 @@ package engine
 import (
 	"math"
 	"math/rand"
-
-	"github.com/mumax/3/util"
 )
 
 func init() {
@@ -43,7 +41,7 @@ func newTesselation(grainsize float64, nRegion int, seed int64) *tesselation {
 	validateGrainParameters(grainsize, 0, nRegion)
 	// Preserve the historical tile size rounding used by seeded 2D grains.
 	tilesize := float64(float32(grainsize * TILE))
-	util.AssertMsg(tilesize > 0 && !math.IsInf(tilesize, 0), "grain size is outside the supported tile size range")
+	checkGrainArgument(tilesize > 0 && !math.IsInf(tilesize, 0), "grain size is outside the supported tile size range")
 	return &tesselation{grainsize,
 		tilesize, // expect 4 grains/block, 36 per 3x3 blocks = safe, relatively round number
 		nRegion,
@@ -130,6 +128,12 @@ func (t *tesselation) poisson(lambda float64) int {
 // Region IDs are stored in one byte. Check the complete range before any
 // conversion so that invalid input cannot silently wrap around.
 func validateGrainParameters(grainsize float64, startRegion, nRegion int) {
-	util.AssertMsg(grainsize > 0 && !math.IsInf(grainsize, 0) && !math.IsNaN(grainsize), "grain size must be finite and positive")
-	util.AssertMsg(startRegion >= 0 && startRegion < NREGION && nRegion > 0 && nRegion <= NREGION-startRegion, "invalid grain region range")
+	checkGrainArgument(grainsize > 0 && !math.IsInf(grainsize, 0) && !math.IsNaN(grainsize), "grain size must be finite and positive")
+	checkGrainArgument(startRegion >= 0 && startRegion < NREGION && nRegion > 0 && nRegion <= NREGION-startRegion, "invalid grain region range")
+}
+
+func checkGrainArgument(ok bool, message UserErr) {
+	if !ok {
+		panic(message)
+	}
 }

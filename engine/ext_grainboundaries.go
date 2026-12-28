@@ -2,8 +2,6 @@ package engine
 
 import (
 	"math"
-
-	"github.com/mumax/3/util"
 )
 
 var (
@@ -20,10 +18,10 @@ func init() {
 }
 
 func ext_grainboundaries(startregion, numgrains, offset int, boundarythickness float64, zeroflag int) {
-	util.AssertMsg(startregion >= 0 && startregion < NREGION && numgrains > 0 && numgrains <= NREGION-startregion, "invalid grain region range")
-	util.AssertMsg(offset >= -startregion && offset <= NREGION-startregion-numgrains, "grain boundary region offset is out of range")
-	util.AssertMsg(zeroflag >= -1 && zeroflag <= 1, "zeroflag must be -1, 0 or 1")
-	util.AssertMsg(!math.IsNaN(boundarythickness) && !math.IsInf(boundarythickness, 0) && boundarythickness >= 0, "boundary thickness must be finite and nonnegative")
+	checkGrainArgument(startregion >= 0 && startregion < NREGION && numgrains > 0 && numgrains <= NREGION-startregion, "invalid grain region range")
+	checkGrainArgument(offset >= -startregion && offset <= NREGION-startregion-numgrains, "grain boundary region offset is out of range")
+	checkGrainArgument(zeroflag >= -1 && zeroflag <= 1, "zeroflag must be -1, 0 or 1")
+	checkGrainArgument(!math.IsNaN(boundarythickness) && !math.IsInf(boundarythickness, 0) && boundarythickness >= 0, "boundary thickness must be finite and nonnegative")
 	if boundarythickness == 0 {
 		return
 	}

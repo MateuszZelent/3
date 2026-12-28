@@ -51,7 +51,7 @@ func inRegion(q Quantity, region int) Quantity {
 }
 
 func newOneRegion(q Quantity, region int) *oneReg {
-	util.Argument(0 <= region && region < NREGION)
+	checkRegionID(region)
 	return &oneReg{q, region}
 }
 

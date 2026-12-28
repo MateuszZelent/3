@@ -99,10 +99,17 @@ func (p *regionwise) setUniform(v []float64) {
 	p.setRegions(0, NREGION, v)
 }
 
+func checkRegionRange(start, end int) {
+	checkRegionID(start)
+	if end <= start || end > NREGION {
+		panic(UserErr("invalid region range"))
+	}
+}
+
 // set in regions r1..r2(excl)
 func (p *regionwise) setRegions(r1, r2 int, v []float64) {
 	util.Argument(len(v) == len(p.cpu_buf))
-	util.Argument(0 <= r1 && r1 < r2 && r2 <= NREGION) // exclusive upper bound
+	checkRegionRange(r1, r2)
 	for r := r1; r < r2; r++ {
 		p.upd_reg[r] = nil
 		p.bufset_(r, v)
@@ -117,7 +124,7 @@ func (p *regionwise) bufset_(region int, v []float64) {
 }
 
 func (p *regionwise) setFunc(r1, r2 int, f func() []float64) {
-	util.Argument(0 <= r1 && r1 < r2 && r2 <= NREGION) // exclusive upper bound
+	checkRegionRange(r1, r2)
 	for r := r1; r < r2; r++ {
 		p.upd_reg[r] = f
 	}
@@ -145,6 +152,7 @@ func (p *regionwise) invalidate() {
 }
 
 func (p *regionwise) getRegion(region int) []float64 {
+	checkRegionID(region)
 	cpu := p.cpuLUT()
 	v := make([]float64, p.NComp())
 	for i := range v {
