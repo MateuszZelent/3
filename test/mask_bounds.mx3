@@ -1,0 +1,16 @@
+// The first source pixel or voxel must not extend past its negative boundary.
+SetMesh(4, 1, 1, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+SetGeom(ImageShape("testdata/black-pixel.png").Transl(2e-9, 0, 0))
+Expect("image outside", geom.GetCell(1, 0, 0), 0, 0)
+Expect("image inside", geom.GetCell(2, 0, 0), 1, 0)
+Expect("image coverage", geom.Average(), 0.5, 0)
+
+SetMesh(5, 3, 3, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+mask := NewScalarMask(1, 1, 1)
+mask.Set(0, 0, 0, 0, 1)
+s := VoxelShape(mask, 1e-9, 1e-9, 1e-9)
+SetGeom(s)
+DefRegion(1, s)
+Expect("voxel center", geom.GetCell(2, 1, 1), 1, 0)
+Expect("voxel coverage", geom.Average(), 1.0/45, 1e-8)
+Expect("voxel material", regions.Average(), 1.0/45, 1e-8)

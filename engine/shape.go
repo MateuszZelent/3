@@ -44,7 +44,7 @@ func init() {
 	DeclFunc("Layer", Layer, "Single layer (along z), by integer index starting from 0. Note: based on the current cell size, so may no longer be valid if cell size is changed.")
 	DeclFunc("Universe", Universe, "Entire space")
 	DeclFunc("Cell", Cell, "Single cell with given integer index (i, j, k)")
-	DeclFunc("ImageShape", ImageShape, "Use black/white image as shape")
+	DeclFunc("ImageShape", ImageShape, "Use dark pixels of a black/white image as shape, with transparency composited on white")
 	DeclFunc("VoxelShape", VoxelShape, "Use slice (ScalarMask containing 0s and 1s) of rectangular cells (with size defined by last 3 arguments) as a 3D object")
 	DeclFunc("GrainRoughness", GrainRoughness, "Grainy surface with different heights per grain "+
 		"with a typical grain size (first argument), minimal height (second argument), and maximal "+
@@ -463,8 +463,12 @@ func ImageShape(fname string) Shape {
 	img, _, err2 := image.Decode(r)
 	CheckRecoverable(err2)
 
-	width := img.Bounds().Max.X
-	height := img.Bounds().Max.Y
+	return imageMask(img, Mesh().WorldSize())
+}
+
+func imageMask(img image.Image, world [3]float64) Shape {
+	bounds := img.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
 
 	// decode image into bool matrix for fast pixel lookup
 	inside := make([][]bool, height)
@@ -473,22 +477,17 @@ func ImageShape(fname string) Shape {
 	}
 	for iy := 0; iy < height; iy++ {
 		for ix := 0; ix < width; ix++ {
-			r, g, b, a := img.At(ix, height-1-iy).RGBA()
-			if a > 128 && r+g+b < (0xFFFF*3)/2 {
-				inside[iy][ix] = true
-			}
+			// RGBA returns alpha-premultiplied components.
+			r, g, b, a := img.At(bounds.Min.X+ix, bounds.Max.Y-1-iy).RGBA()
+			inside[iy][ix] = r+g+b+3*(0xffff-a) < (0xffff*3)/2
 		}
 	}
 
 	// stretch the image onto the gridsize
-	c := Mesh().CellSize()
-	cx, cy := c[X], c[Y]
-	N := Mesh().Size()
-	nx, ny := float64(N[X]), float64(N[Y])
-	w, h := float64(width), float64(height)
+	dx, dy := world[X]/float64(width), world[Y]/float64(height)
 	return func(x, y, z float64) bool {
-		ix := int((w/nx)*(x/cx) + 0.5*w)
-		iy := int((h/ny)*(y/cy) + 0.5*h)
+		ix := maskIndex(x, dx, width)
+		iy := maskIndex(y, dy, height)
 		if ix < 0 || ix >= width || iy < 0 || iy >= height {
 			return false
 		} else {
@@ -497,7 +496,15 @@ func ImageShape(fname string) Shape {
 	}
 }
 
+// Cells use half-open intervals. Truncation would map (-1, 0) to pixel 0.
+func maskIndex(coord, step float64, count int) int {
+	return int(math.Floor(coord/step + 0.5*float64(count)))
+}
+
 func VoxelShape(voxels *data.Slice, a, b, c float64) Shape {
+	if !(a > 0 && b > 0 && c > 0) || math.IsInf(a, 0) || math.IsInf(b, 0) || math.IsInf(c, 0) {
+		panic(UserErr("VoxelShape: voxel sizes must be finite and positive"))
+	}
 	//component dimension check, expect 1D points
 	if voxels.NComp() != 1 {
 		util.Fatal("Voxel array fed has a wrong value dimension: ", voxels.NComp(), ", Aborting!")
@@ -520,8 +527,7 @@ func VoxelShape(voxels *data.Slice, a, b, c float64) Shape {
 		var ind [3]int
 		coord := [3]float64{x, y, z}
 		for c := 0; c < 3; c++ {
-			//truncation applies floor by default
-			ind[c] = int(coord[c]/voxelSize[c] + float64(arrSize[c])/2)
+			ind[c] = maskIndex(coord[c], voxelSize[c], arrSize[c])
 			if ind[c] < 0 || ind[c] >= arrSize[c] {
 				//there is no geometry outside of the imported array
 				return false
@@ -563,14 +569,20 @@ func (s Shape) Repeat(periodX, periodY, periodZ float64) Shape {
 }
 
 func fmod(a, b float64) float64 {
-	if b == 0 || math.IsInf(b, 1) {
+	// Use [-b/2, b/2) for every copy, including the two seams of the
+	// central copy. A mask's positive face is outside its source grid.
+	b = math.Abs(b)
+	if b == 0 || math.IsInf(b, 1) || (a >= -b/2 && a < b/2) {
 		return a
 	}
-	if math.Abs(a) > b/2 {
-		return sign(a) * (math.Mod(math.Abs(a+b/2), b) - b/2)
-	} else {
-		return a
+	r := math.Mod(a, b)
+	if r >= b/2 {
+		return r - b
 	}
+	if r < -b/2 {
+		return r + b
+	}
+	return r
 }
 
 // Scale returns a scaled copy of the shape.

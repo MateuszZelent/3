@@ -1,0 +1,12 @@
+// Capture the top edge of a cell array periodic only along X.
+for repetitions:=1; repetitions<=8; repetitions++ {
+    SetMesh(4, 4, 1, 1e-9, 1e-9, 1e-9, repetitions, 0, 0)
+    SetGeom(Universe())
+    edge := ext_GeomEdge("+y")
+    SetGridSize(12, 4, 1)
+    SetGeom(edge)
+    Expect("three copies", geom.Average(), 0.25, 0)
+    for i:=0; i<12; i++ {
+        Expect("top edge", geom.GetCell(i, 3, 0), 1, 0)
+    }
+}

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"math"
 	"strings"
 
 	"github.com/mumax/3/cuda"
@@ -61,15 +60,14 @@ func ext_GeomEdge(axis string) Shape {
 		}
 	}
 
-	if PBC[X] != 0 || PBC[Y] != 0 || PBC[Z] != 0 { // Account for PBC in case of Grid resize by repeating GeomEdge
-		d := Mesh().CellSize()
-		Rx := float64(Nx) * d[X] * float64(PBC[X]&1)
-		Ry := float64(Ny) * d[Y] * float64(PBC[Y]&1)
-		Rz := float64(Nz) * d[Z] * float64(PBC[Z]&1)
-		return maskToShape(edgemask).Repeat(Rx, Ry, Rz)
-	} else { // No PBC
-		return maskToShape(edgemask)
+	// Any nonzero repetition count enables periodicity in that direction.
+	period := Mesh().WorldSize()
+	for axis, repetitions := range PBC {
+		if repetitions == 0 {
+			period[axis] = 0
+		}
 	}
+	return maskToShape(edgemask).Repeat(period[X], period[Y], period[Z]).Transl(-TotalShift, -TotalYShift, 0)
 }
 
 // Helper function to wrap bool mask into a Shape
@@ -79,13 +77,9 @@ func maskToShape(mask []bool) Shape {
 	d := Mesh().CellSize()
 
 	return func(x, y, z float64) bool {
-		Lx := float64(Nx) * d[X]
-		Ly := float64(Ny) * d[Y]
-		Lz := float64(Nz) * d[Z]
-
-		ix := int(math.Floor((x + 0.5*Lx) / d[X]))
-		iy := int(math.Floor((y + 0.5*Ly) / d[Y]))
-		iz := int(math.Floor((z + 0.5*Lz) / d[Z]))
+		ix := maskIndex(x, d[X], Nx)
+		iy := maskIndex(y, d[Y], Ny)
+		iz := maskIndex(z, d[Z], Nz)
 
 		if ix < 0 || ix >= Nx || iy < 0 || iy >= Ny || iz < 0 || iz >= Nz {
 			return false
