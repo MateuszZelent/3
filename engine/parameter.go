@@ -102,7 +102,7 @@ func (p *regionwise) setUniform(v []float64) {
 // set in regions r1..r2(excl)
 func (p *regionwise) setRegions(r1, r2 int, v []float64) {
 	util.Argument(len(v) == len(p.cpu_buf))
-	util.Argument(r1 < r2) // exclusive upper bound
+	util.Argument(0 <= r1 && r1 < r2 && r2 <= NREGION) // exclusive upper bound
 	for r := r1; r < r2; r++ {
 		p.upd_reg[r] = nil
 		p.bufset_(r, v)
@@ -117,11 +117,23 @@ func (p *regionwise) bufset_(region int, v []float64) {
 }
 
 func (p *regionwise) setFunc(r1, r2 int, f func() []float64) {
-	util.Argument(r1 < r2) // exclusive upper bound
+	util.Argument(0 <= r1 && r1 < r2 && r2 <= NREGION) // exclusive upper bound
 	for r := r1; r < r2; r++ {
 		p.upd_reg[r] = f
 	}
+	// A replacement expression must be evaluated even if the old expression
+	// was already read at this time.
+	p.timestamp = math.Inf(-1)
 	p.invalidate()
+}
+
+// Set a time-dependent value in one region, or in all regions for -1.
+func (p *regionwise) setRegionFunc(region int, f func() []float64) {
+	if region == -1 {
+		p.setFunc(0, NREGION, f)
+	} else {
+		p.setFunc(region, region+1, f)
+	}
 }
 
 // mark my GPU copy and my children as invalid (need update)
@@ -303,15 +315,7 @@ func (p *RegionwiseScalar) SetRegionValueGo(region int, v float64) {
 }
 
 func (p *RegionwiseScalar) SetRegionFuncGo(region int, f func() float64) {
-	if region == -1 {
-		p.setFunc(0, NREGION, func() []float64 {
-			return []float64{f()}
-		})
-	} else {
-		p.setFunc(region, region+1, func() []float64 {
-			return []float64{f()}
-		})
-	}
+	p.setRegionFunc(region, func() []float64 { return []float64{f()} })
 }
 
 // vector input parameter, settable by user
@@ -353,7 +357,7 @@ func (p *RegionwiseVector) setRegionsFunc(r1, r2 int, f script.VectorFunction) {
 }
 
 func (p *RegionwiseVector) SetRegionFn(region int, f func() [3]float64) {
-	p.setFunc(region, region+1, func() []float64 {
+	p.setRegionFunc(region, func() []float64 {
 		return slice(f())
 	})
 }

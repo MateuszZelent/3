@@ -106,19 +106,18 @@ func (e *ScalarExcitation) Set(v float64)                  { e.perRegion.setRegi
 func (e *ScalarExcitation) getRegion(region int) []float64 { return e.perRegion.getRegion(region) } // for gui
 
 func (e *ScalarExcitation) SetRegionFn(region int, f func() [3]float64) {
-	e.perRegion.setFunc(region, region+1, func() []float64 {
-		return slice(f())
-	})
+	// Retain the existing Go callback signature and use its scalar component.
+	e.perRegion.setRegionFunc(region, func() []float64 { return []float64{f()[0]} })
 }
 
-func (e *ScalarExcitation) average() float64        { return qAverageUniverse(e)[0] }
-func (e *ScalarExcitation) Average() float64        { return e.average() }
+func (e *ScalarExcitation) average() []float64      { return qAverageUniverse(e) }
+func (e *ScalarExcitation) Average() float64        { return e.average()[0] }
 func (e *ScalarExcitation) IsUniform() bool         { return e.perRegion.IsUniform() }
 func (e *ScalarExcitation) Name() string            { return e.name }
 func (e *ScalarExcitation) Unit() string            { return e.perRegion.Unit() }
 func (e *ScalarExcitation) NComp() int              { return e.perRegion.NComp() }
 func (e *ScalarExcitation) Mesh() *data.Mesh        { return Mesh() }
-func (e *ScalarExcitation) Region(r int) *vOneReg   { return vOneRegion(e, r) }
+func (e *ScalarExcitation) Region(r int) *sOneReg   { return sOneRegion(e, r) }
 func (e *ScalarExcitation) Comp(c int) ScalarField  { return Comp(e, c) }
 func (e *ScalarExcitation) Eval() interface{}       { return e }
 func (e *ScalarExcitation) Type() reflect.Type      { return reflect.TypeOf(new(ScalarExcitation)) }

@@ -2,7 +2,8 @@
 	Test for averages with a non-universe geometry.
 	Magnetization should be averaged over the geometry,
 	while others should average over the box (parameters, external excitations).
-	Finally, test averages over a region (ignores geometry).
+	Regional magnetization averages use magnetic volume. AverageBox retains
+	the average over all cells of a region.
 */
 
 N := 512
@@ -26,16 +27,16 @@ expect("mx", m.comp(0).average(), 0, tol)
 expect("my", m.comp(1).average(), 1, tol)
 expect("mz", m.comp(2).average(), 0, tol)
 
-// Average over region ignores geometry, 
-// so here average m feels the surface of the disk
-expectv("m1", m.region(1).average(), vector(0, pi/4, 0), tol)
-expect("m1x", m.region(1).average()[0],      0,    tol)
-expect("m1y", m.region(1).average()[1],      pi/4, tol)
-expect("m1z", m.region(1).average()[2],      0,    tol)
-expect("m1x", m.comp(0).region(1).average(), 0,    tol)
-expect("m1y", m.comp(1).region(1).average(), pi/4, tol)
-expect("m1z", m.comp(2).region(1).average(), 0,    tol)
-
+// Regional magnetization is averaged over magnetic volume.
+expectv("m1", m.region(1).average(), vector(0, 1, 0), tol)
+expect("m1x", m.region(1).average()[0], 0, tol)
+expect("m1y", m.region(1).average()[1], 1, tol)
+expect("m1z", m.region(1).average()[2], 0, tol)
+expect("m1x", m.comp(0).region(1).average(), 0, tol)
+expect("m1y", m.comp(1).region(1).average(), 1, tol)
+expect("m1z", m.comp(2).region(1).average(), 0, tol)
+expect("m1y box", m.comp(1).region(1).averageBox(), pi/4, tol)
+expectv("m1 box", m.region(1).averageBox(), vector(0, pi/4, 0), tol)
 
 // Material parameter is set everywhere and averaged over the box
 alpha = 2

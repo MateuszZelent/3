@@ -1,0 +1,27 @@
+// Replacing time-dependent parameters at the same t must update derived fields.
+SetMesh(4, 2, 1, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+SetGeom(Universe())
+EnableDemag = false
+Msat = 810000
+AnisU = vector(1, 0, 0)
+m = uniform(1, 0, 0)
+t = 0
+
+Ku1 = 450000 + t * 1e12
+Expect("initial anisotropy field", B_anis.Average()[0], 900000.0/810000.0, 1e-5)
+Ku1 = 900000 + t * 1e12
+Expect("replacement anisotropy field", B_anis.Average()[0], 1800000.0/810000.0, 1e-5)
+Ku1.SetRegion(0, 1350000 + t * 1e12)
+Expect("replacement regional anisotropy field", B_anis.Average()[0], 2700000.0/810000.0, 1e-5)
+
+B_ext = vector(0, 0, t * 1e9)
+ExpectV("initial external field", B_ext.Average(), vector(0, 0, 0), 1e-8)
+B_ext = vector(0.005, 0, t * 1e9)
+ExpectV("replacement external field", B_ext.Average(), vector(0.005, 0, 0), 1e-8)
+B_ext.SetRegion(0, vector(0.01, 0, t * 1e9))
+ExpectV("replacement regional external field", B_ext.Average(), vector(0.01, 0, 0), 1e-8)
+t = 1e-12
+ExpectV("external field at later time", B_ext.Average(), vector(0.01, 0, 0.001), 1e-8)
+
+SpongeAlpha = 2
+Expect("scalar excitation region", SpongeAlpha.Region(0).Average(), 2, 1e-6)

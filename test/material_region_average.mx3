@@ -1,0 +1,22 @@
+// Regional m averages use magnetic volume, including fractional cell fills.
+// AverageBox keeps the unweighted region average. Parameters retain box averages.
+SetMesh(4, 1, 1, 1e-9, 1e-9, 1e-9, 0, 0, 0)
+EdgeSmooth = 8
+c := 1e-9
+SetGeom(XRange(-inf, -0.25*c))
+DefRegion(1, XRange(-inf, -c))
+m = uniform(1, 0, 0)
+m.SetRegion(1, uniform(0, 1, 0))
+ExpectV("whole magnet weighted average", m.Average(), vector(0.75/1.75, 1.0/1.75, 0), 1e-6)
+ExpectV("region 0 magnetic average", m.Region(0).Average(), vector(1, 0, 0), 1e-6)
+ExpectV("region 0 box average", m.Region(0).AverageBox(), vector(1.0/3.0, 0, 0), 1e-6)
+Expect("component magnetic average", m.Comp(0).Region(0).Average(), 1, 1e-6)
+Expect("component box average", m.Comp(0).Region(0).AverageBox(), 1.0/3.0, 1e-6)
+ExpectV("region 1 magnetic average", m.Region(1).Average(), vector(0, 1, 0), 1e-6)
+ExpectV("empty magnetic region", m.Region(2).Average(), vector(0, 0, 0), 0)
+ExpectV("empty box region", m.Region(2).AverageBox(), vector(0, 0, 0), 0)
+Ku1 = 3
+Ku1.SetRegion(0, 5)
+Expect("material parameter box average", Ku1.Region(0).Average(), 5, 1e-6)
+B_ext = vector(1, 2, 3)
+ExpectV("external field box average", B_ext.Region(0).Average(), vector(1, 2, 3), 1e-6)

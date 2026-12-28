@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+
 	"github.com/mumax/3/cuda"
 	"github.com/mumax/3/data"
 	"github.com/mumax/3/util"
@@ -17,21 +18,27 @@ func vInRegion(q Quantity, r int) VectorField {
 
 func sOneRegion(q Quantity, r int) *sOneReg {
 	util.Argument(q.NComp() == 1)
-	return &sOneReg{oneReg{q, r}}
+	return &sOneReg{*newOneRegion(q, r)}
 }
 
 func vOneRegion(q Quantity, r int) *vOneReg {
 	util.Argument(q.NComp() == 3)
-	return &vOneReg{oneReg{q, r}}
+	return &vOneReg{*newOneRegion(q, r)}
 }
 
 type sOneReg struct{ oneReg }
 
 func (q *sOneReg) Average() float64 { return q.average()[0] }
 
+// AverageBox averages over all cells of the region, including nonmagnetic cells.
+func (q *sOneReg) AverageBox() float64 { return q.boxAverage()[0] }
+
 type vOneReg struct{ oneReg }
 
 func (q *vOneReg) Average() data.Vector { return unslice(q.average()) }
+
+// AverageBox averages over all cells of the region, including nonmagnetic cells.
+func (q *vOneReg) AverageBox() data.Vector { return unslice(q.boxAverage()) }
 
 // represents a new quantity equal to q in the given region, 0 outside.
 type oneReg struct {
@@ -40,6 +47,11 @@ type oneReg struct {
 }
 
 func inRegion(q Quantity, region int) Quantity {
+	return newOneRegion(q, region)
+}
+
+func newOneRegion(q Quantity, region int) *oneReg {
+	util.Argument(0 <= region && region < NREGION)
 	return &oneReg{q, region}
 }
 
@@ -59,13 +71,64 @@ func (q *oneReg) Slice() (*data.Slice, bool) {
 }
 
 func (q *oneReg) average() []float64 {
+	// Reduced magnetization is a value per magnetic volume. Its components
+	// must use the same weighting as m.Average(). Other quantities retain
+	// their region-of-the-box averages.
+	if isMagnetizationQuantity(q.parent) {
+		return q.magnetAverage()
+	}
+	return q.boxAverage()
+}
+
+func isMagnetizationQuantity(q Quantity) bool {
+	switch p := q.(type) {
+	case *magnetization:
+		return true
+	case *component:
+		return isMagnetizationQuantity(p.parent)
+	}
+	return false
+}
+
+// magnetAverage averages this region over its magnetic volume. It is also
+// useful for fields whose values should be projected only inside the magnet.
+func (q *oneReg) magnetAverage() []float64 {
+	slice, r := q.Slice()
+	if r {
+		defer cuda.Recycle(slice)
+	}
+	return sAverageMagnetRegion(slice, q.region)
+}
+
+// boxAverage includes all cells in the region. An empty region averages to zero.
+func (q *oneReg) boxAverage() []float64 {
+	volume := regions.volume(q.region)
+	if volume == 0 {
+		return make([]float64, q.NComp())
+	}
 	slice, r := q.Slice()
 	if r {
 		defer cuda.Recycle(slice)
 	}
 	avg := sAverageUniverse(slice)
-	sDiv(avg, regions.volume(q.region))
+	sDiv(avg, volume)
 	return avg
+}
+
+func boxAverageOf(q Quantity) []float64 {
+	if region, ok := q.(*oneReg); ok {
+		return region.boxAverage()
+	}
+	return qAverageUniverse(q)
+}
+
+func magnetAverageOf(q Quantity) []float64 {
+	if region, ok := q.(*oneReg); ok {
+		return region.magnetAverage()
+	}
+	s := ValueOf(q)
+	defer cuda.Recycle(s)
+	return sAverageMagnet(s)
 }
 
 func (q *oneReg) Average() []float64 { return q.average() }

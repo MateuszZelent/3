@@ -31,12 +31,43 @@ func sAverageMagnet(s *data.Slice) []float64 {
 		return sAverageUniverse(s)
 	} else {
 		avg := make([]float64, s.NComp())
+		n := magnetNCell()
+		if n == 0 {
+			return avg
+		}
 		for i := range avg {
-			avg[i] = float64(cuda.Dot(s.Comp(i), geometry.Gpu())) / magnetNCell()
+			avg[i] = float64(cuda.Dot(s.Comp(i), geometry.Gpu())) / n
 			checkNaN1(avg[i])
 		}
 		return avg
 	}
+}
+
+// sAverageMagnetRegion averages an already region-selected slice over the
+// magnetic volume in that region. Fractional cell fills contribute by volume.
+func sAverageMagnetRegion(s *data.Slice, region int) []float64 {
+	avg := make([]float64, s.NComp())
+	geom := geometry.Gpu()
+	if geom.IsNil() {
+		volume := regions.volume(region)
+		if volume != 0 {
+			avg = sAverageUniverse(s)
+			sDiv(avg, volume)
+		}
+		return avg
+	}
+	mask := cuda.Buffer(1, Mesh().Size())
+	defer cuda.Recycle(mask)
+	cuda.RegionSelect(mask, geom, regions.Gpu(), byte(region))
+	n := float64(cuda.Sum(mask))
+	if n == 0 {
+		return avg
+	}
+	for i := range avg {
+		avg[i] = float64(cuda.Dot(s.Comp(i), mask)) / n
+		checkNaN1(avg[i])
+	}
+	return avg
 }
 
 // number of cells in the magnet.

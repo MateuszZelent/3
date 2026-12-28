@@ -123,9 +123,7 @@ func (e *Excitation) Set(v data.Vector) {
 func (e *Excitation) getRegion(region int) []float64 { return e.perRegion.getRegion(region) } // for gui
 
 func (e *Excitation) SetRegionFn(region int, f func() [3]float64) {
-	e.perRegion.setFunc(region, region+1, func() []float64 {
-		return slice(f())
-	})
+	e.perRegion.SetRegionFn(region, f)
 	e.revision++
 }
 

@@ -964,7 +964,7 @@ func estimateAutoABCHeff(ms, ku1Jm3 float64) abcHeffEstimate {
 	}
 
 	mHat := mAvg.Div(estimate.MAvgNorm)
-	bEffAvg := B_eff.Region(0).Average()
+	bEffAvg := data.Vector(unslice(B_eff.Region(0).magnetAverage()))
 	estimate.Projected = math.Abs(bEffAvg.Dot(mHat)) / mu0ABC
 	if isFinitePositive(estimate.Projected) {
 		estimate.Used = estimate.Projected
