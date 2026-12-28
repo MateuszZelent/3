@@ -31,6 +31,20 @@ func TestAmumaxShapes(t *testing.T) {
 	}
 }
 
+func TestSquircleBounds(t *testing.T) {
+	s := Squircle(2, 4, 1, 0.8)
+	if s(2, 4, 0) || s(-2, 4, 0) {
+		t.Fatal("Squircle includes a disconnected branch outside its bounding box")
+	}
+	if !s(0.8, 1.6, 0.5) || s(1, 2, 0) {
+		t.Fatal("Squircle should round the corners within the bounding box")
+	}
+	rect := Squircle(2, 4, 1, 1)
+	if !rect(1, 2, -0.5) || rect(1, 3, 0) || rect(-2, 2, 0) {
+		t.Fatal("Squircle at a=1 should include the rectangle edges but not their extensions")
+	}
+}
+
 func TestRadialTexture(t *testing.T) {
 	cfg := Radial(1, -1)
 	v := cfg(1, 0, 0)

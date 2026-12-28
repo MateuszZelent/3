@@ -1,0 +1,24 @@
+// Four non-overlapping nanomagnets embedded in a film with perpendicular anisotropy.
+period := 650e-9 / sqrt(2)
+thickness := 13.2e-9
+SetMesh(200, 200, 1, period/200, period/200, thickness, 8, 8, 0)
+d := period / 4
+longX := Squircle(200e-9, 75e-9, thickness, 0.8)
+longY := Squircle(75e-9, 200e-9, thickness, 0.8)
+DefRegion(1, longX.RotZ(-pi/4).Transl( d, -d, 0))
+DefRegion(2, longX.RotZ( pi/4).Transl(-d, -d, 0))
+DefRegion(3, longY.RotZ( pi/4).Transl(-d,  d, 0))
+DefRegion(4, longY.RotZ(-pi/4).Transl( d,  d, 0))
+
+Ku1 = 450e3
+for i := 1; i <= 4; i++ {
+    Ku1.SetRegion(i, 0)
+}
+Expect("film corner", regions.GetCell(0, 0, 0), 0, 0)
+Expect("central gap", regions.GetCell(99, 99, 0), 0, 0)
+Expect("petal 1", regions.GetCell(150, 50, 0), 1, 0)
+Expect("petal 2", regions.GetCell(50, 50, 0), 2, 0)
+Expect("petal 3", regions.GetCell(50, 150, 0), 3, 0)
+Expect("petal 4", regions.GetCell(150, 150, 0), 4, 0)
+// AMUMAX reference on this grid: 2578 cells per petal.
+Expect("mean Ku1", Ku1.Average(), 450e3 * (1 - 4*2578.0/40000), 0.1)

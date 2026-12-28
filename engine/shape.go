@@ -248,15 +248,19 @@ func Diamond(sideX, sideY float64) Shape {
 }
 
 // Squircle creates a rounded rectangular prism. Parameter a controls the
-// transition from ellipse (a=0) towards a rectangle (a approaching 1).
+// transition from ellipse (a=0) to rectangle (a=1).
 func Squircle(sideX, sideY, sideZ, a float64) Shape {
 	if sideX <= 0 || sideY <= 0 || sideZ <= 0 || a < 0 || a > 1 {
 		panic(UserErr("Squircle: sides must be positive and a must be in [0, 1]"))
 	}
+	rx, ry, rz := sideX/2, sideY/2, sideZ/2
 	return func(x, y, z float64) bool {
-		nx, ny := x/(sideX/2), y/(sideY/2)
-		insideXY := nx*nx+ny*ny-a*nx*nx*ny*ny <= 1
-		return insideXY && z >= -sideZ/2 && z <= sideZ/2
+		// The quartic also admits disconnected branches outside the box.
+		if math.Abs(x) > rx || math.Abs(y) > ry || math.Abs(z) > rz {
+			return false
+		}
+		nx, ny := x/rx, y/ry
+		return a == 1 || nx*nx+ny*ny-a*nx*nx*ny*ny <= 1
 	}
 }
 
