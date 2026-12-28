@@ -14,6 +14,8 @@ Paper on the design and verification of MuMax3: <http://scitation.aip.org/conten
 
 Documentation of several tools, like `mumax3-convert`, is available [here](https://godoc.org/github.com/mumax/3/cmd).
 
+For scripts using this fork, see the [geometry and region compatibility notes](doc/geometry-regions.md) before comparing results across versions.
+
 ### Quick install (Linux x86_64)
 
 The releases of this repository can be installed without a local Go or CUDA toolkit:
